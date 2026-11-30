@@ -145,9 +145,48 @@ mkdir -p backups
 
 ## 验收真实三镜
 
-本节产出应是用户批准后的证据包，当前不执行。
+本节产出应是用户批准后的证据包。运行器已就绪（`src/drama_bot/trial.py`），但**本机没有凭证，尚未执行任何真实生成**。
 
-1. 先确认有限预算、最大提交次数、失败停止条件、素材授权和是否允许第三方托管。保持默认关闭直到获得独立许可。
+凭证只写入本地 `.env`（已被仅本机 ignore 规则排除）或当前 shell 环境，不要把密钥贴在聊天、issue 或提交里。以下示例值全部是占位符，替换成本地真实值：
+
+```bash
+cat > .env <<'EOF'
+DRAMA_PPAPI_BASE_URL=https://app.ppapi.ai
+DRAMA_PPAPI_API_KEY=<你的 PPAPI 密钥>
+DRAMA_PAID_CALLS_ENABLED=true
+DRAMA_PAID_AUTHORIZATION_ID=trial-3shot-1
+DRAMA_MAX_PAID_SUBMISSIONS=3
+DRAMA_ALLOWED_USER_IDS=["local-operator"]
+DRAMA_ALLOWED_TENANT_IDS=["local-tenant"]
+DRAMA_LOCAL_TENANT_ID=local-tenant
+DRAMA_LOCAL_USER_ID=local-operator
+DRAMA_LOCAL_CHAT_ID=local-chat
+DRAMA_DOWNLOAD_ALLOWED_HOSTS=["<供应商返回的视频域名>"]
+EOF
+chmod 600 .env
+```
+
+`DRAMA_DOWNLOAD_ALLOWED_HOSTS` 必须填写供应商实际返回下载链接的域名，不能填 `app.ppapi.ai` 以外的猜测值；下载器只允许 HTTPS、公网地址，并在写入前校验哈希与音轨。`DRAMA_MAX_PAID_SUBMISSIONS=3` 恰好覆盖三镜各一次提交；一次提交结果不确定也会占用额度，这能防止失控重试。若想先跑两镜核对费用，把它改成 `2`。
+
+`Settings` 会读取当前工作目录的 `.env`，但**显式环境变量优先**；因此你也可以不写文件，改为在执行命令的同一 shell 中 `export` 这些变量。`.env` 已在本机 ignore 规则中，不会进入 git。
+
+先做零费用预检：
+
+```bash
+.venv/bin/python -m drama_bot.trial --preflight
+```
+
+预检只读取配置并列出 blockers，不创建任务、不发请求。确认 `ready: true` 后再执行真实提交：
+
+```bash
+.venv/bin/python -m drama_bot.trial --confirm-real-spend
+```
+
+运行器会把三镜素材、哈希、供应商任务 ID、任务状态和投递记录导出到 `var/trial-three-shot/`（`trial-log.json` 为证据清单）。它**不判断质量**，只把素材标记为 `unverified`，并走草稿预览投递路径，不会冒充成片。
+
+随后由你人工逐镜检查，再按以下顺序推进：
+
+1. 确认有限预算、最大提交次数、失败停止条件、素材授权和是否允许第三方托管。保持默认关闭直到获得独立许可。
 2. 确认画幅、风格、两个人物、每句逐字台词及期望总时长。当前参考素材出口未实现，先补齐授权存储及角色参考能力，否则不能承诺跨镜头一致。
 3. 生成甲说、乙说、甲再说三镜，包含数字、人名和停顿，保存请求摘要、供应商任务 ID、原始视频、哈希、模型信息。禁止用测试夹具或旁白替代。
 4. 人工核对逐字准确、说话人对应、可见嘴部起止与闭唇、静默角色不乱动嘴、身份及音色一致。ASR 仅辅助，不用自动分数代替人工通过。
@@ -155,4 +194,13 @@ mkdir -p backups
 6. 仅由可信操作员提交绑定资产 ID 的评审证据，三个质量维度全部通过后才能释放正式 outbox。重渲染产物必须重新评审，不自动继承输入通过状态。
 7. 再扩展到约 60 秒，并演练下载、上传后发送前重启及单镜修订，核对未改镜头哈希和固定目标会话。
 
-FAQ：为什么没有真实示范视频？本次未获得真实付费生成授权。为什么已拿到 MP4 仍不能正式发送？文件存在不代表角色按指定中文发声且嘴形对应。为什么 S3 不在 Compose 中？本期只实现本地持久卷，加入空服务名不等于完成存储适配。
+常见失败与处理：
+
+| 现象 | 含义 | 处理 |
+|---|---|---|
+| `blocked` + `PaidCallsDisabled` | 授权、凭据或预算未满足 | 核对 `.env` 与 `DRAMA_MAX_PAID_SUBMISSIONS` |
+| `unknown_submission` | 可能已被供应商受理 | 用 `GET /jobs/{id}` 查询并人工对账，**不要直接重提** |
+| 下载报域名不允许 | 下载域名不在白名单 | 确认供应商返回域名后更新 `DRAMA_DOWNLOAD_ALLOWED_HOSTS` |
+| 任务 `failed` 且 `resume_state` 为 `downloading`/`rendering` | 素材已生成但下载或合成失败 | 用 retry 命令续跑，不会重新付费生成 |
+
+FAQ：为什么没有真实示范视频？本次未获得真实付费生成授权，凭证不在本机。为什么已拿到 MP4 仍不能正式发送？文件存在不代表角色按指定中文发声且嘴形对应。为什么 S3 不在 Compose 中？本期只实现本地持久卷，加入空服务名不等于完成存储适配。

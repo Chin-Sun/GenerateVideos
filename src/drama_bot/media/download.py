@@ -13,9 +13,18 @@ from urllib.parse import urlsplit
 
 from drama_bot.contracts import AssetResult
 
+_TUN_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+
 
 class UnsafeDownload(ValueError):
     pass
+
+
+def _permitted_ip(raw_ip: str, *, allow_tun_fake_ip: bool) -> bool:
+    ip = ipaddress.ip_address(raw_ip)
+    if ip.is_global:
+        return True
+    return bool(allow_tun_fake_ip and ip.version == 4 and ip in _TUN_FAKE_IP_NET)
 
 
 class _PinnedHTTPS(http.client.HTTPSConnection):
@@ -39,14 +48,20 @@ class SafeDownloader:
         root: Path,
         allowed_hosts: set[str],
         probe,
+        auth_host: str | None = None,
+        auth_header_provider=None,
+        allow_tun_fake_ip: bool = False,
         max_bytes: int = 250 * 1024**2,
-        timeout: float = 120,
+        timeout: float = 600,
         resolver=socket.getaddrinfo,
         connection_factory=_PinnedHTTPS,
     ):
         self.root = root.resolve()
         self.allowed_hosts = {host.lower() for host in allowed_hosts}
         self.probe = probe
+        self.auth_host = auth_host.lower() if auth_host else None
+        self.auth_header_provider = auth_header_provider
+        self.allow_tun_fake_ip = allow_tun_fake_ip
         self.max_bytes = max_bytes
         self.timeout = timeout
         self.resolver = resolver
@@ -65,7 +80,9 @@ class SafeDownloader:
         ):
             raise UnsafeDownload("Download URL not permitted")
         addresses = {row[4][0] for row in self.resolver(host, 443, type=socket.SOCK_STREAM)}
-        if not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
+        if not addresses or any(
+            not _permitted_ip(ip, allow_tun_fake_ip=self.allow_tun_fake_ip) for ip in addresses
+        ):
             raise UnsafeDownload("Download DNS contains non-public address")
         destination = destination.resolve()
         if not destination.is_relative_to(self.root) or destination == self.root:
@@ -73,18 +90,23 @@ class SafeDownloader:
         if destination.exists():
             raise UnsafeDownload("Original assets cannot be overwritten")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        conn = self.connection_factory(host, min(addresses), min(15, self.timeout))
+        conn = self.connection_factory(host, min(addresses), min(60, self.timeout))
         temp = None
         started = time.monotonic()
         try:
+            req_headers = {"Accept": "video/*", "Accept-Encoding": "identity"}
+            if self.auth_host and host == self.auth_host and self.auth_header_provider:
+                auth = self.auth_header_provider()
+                if auth:
+                    req_headers["Authorization"] = auth
             conn.request(
                 "GET",
                 parts.path + ("?" + parts.query if parts.query else ""),
-                headers={"Accept": "video/*", "Accept-Encoding": "identity"},
+                headers=req_headers,
             )
             response = conn.getresponse()
             if response.status != 200:
-                raise UnsafeDownload("Download must return 200; redirects prohibited")
+                raise UnsafeDownload(f"Download returned HTTP {response.status}; 200 required")
             length = response.getheader("Content-Length")
             if length is not None and (not length.isdecimal() or int(length) > self.max_bytes):
                 raise UnsafeDownload("Download Content-Length exceeds limit")

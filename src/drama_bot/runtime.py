@@ -77,10 +77,24 @@ def build_worker(settings, service=None):
             return bool(job and job.state == "submitting" and job.submission_intent
                         and job.lease_token and job.lease_expires_at > service.clock())
 
+    from urllib.parse import urlsplit
+
+    api_host = urlsplit(settings.ppapi_base_url).hostname
+
+    def ppapi_auth_header():
+        key = os.environ.get("PP_API_KEY", "")
+        return f"Bearer {key}" if key else None
+
     provider = H3Provider(
         base_url=settings.ppapi_base_url,
-        downloader=SafeDownloader(root=service.asset_root,
-                                  allowed_hosts=set(settings.download_allowed_hosts), probe=probe),
+        downloader=SafeDownloader(
+            root=service.asset_root,
+            allowed_hosts=set(settings.download_allowed_hosts),
+            probe=probe,
+            auth_host=api_host,
+            auth_header_provider=ppapi_auth_header,
+            allow_tun_fake_ip=settings.download_allow_tun_fake_ip,
+        ),
         paid_enabled=settings.paid_calls_enabled,
         authorization_id=settings.paid_authorization_id or "",
         reserve_budget=reservation_exists,

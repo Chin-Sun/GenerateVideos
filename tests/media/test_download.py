@@ -78,3 +78,71 @@ def test_pinned_bounded_download(tmp_path, status, size, ok):
             d.download("https://cdn.example/a", tmp_path / "a.mp4")
         assert not list(tmp_path.iterdir())
     assert connections == [("cdn.example", "8.8.8.8")]
+
+
+def test_auth_forwarding_and_tun_fake_ip_gate(tmp_path):
+    sent_headers = {}
+
+    class Connection:
+        status = 200
+
+        def __init__(self, host, address, timeout):
+            self.host = host
+            self.done = False
+
+        def request(self, _method, _target, **kw):
+            sent_headers[self.host] = dict(kw["headers"])
+
+        def getresponse(self):
+            return self
+
+        def getheader(self, _name):
+            return "3"
+
+        def read(self, _n):
+            if self.done:
+                return b""
+            self.done = True
+            return b"xxx"
+
+        def close(self):
+            pass
+
+    # Default denies 198.18.0.0/15 TUN fake-IP
+    d_strict = SafeDownloader(
+        root=tmp_path,
+        allowed_hosts={"app.ppapi.us"},
+        probe=lambda _: SimpleNamespace(duration_seconds=5, has_audio=True),
+        resolver=resolver("198.18.0.13"),
+        connection_factory=Connection,
+    )
+    with pytest.raises(UnsafeDownload):
+        d_strict.download("https://app.ppapi.us/v.mp4", tmp_path / "strict.mp4")
+
+    # Explicit opt-in allows 198.18.0.0/15 while still blocking RFC1918/loopback,
+    # and forwards Authorization only to exact auth_host.
+    d_tun = SafeDownloader(
+        root=tmp_path,
+        allowed_hosts={"app.ppapi.us", "cdn.example"},
+        probe=lambda _: SimpleNamespace(duration_seconds=5, has_audio=True),
+        auth_host="app.ppapi.us",
+        auth_header_provider=lambda: "Bearer secret",
+        allow_tun_fake_ip=True,
+        resolver=resolver("198.18.0.13"),
+        connection_factory=Connection,
+    )
+    d_tun.download("https://app.ppapi.us/v.mp4", tmp_path / "api.mp4")
+    d_tun.download("https://cdn.example/v.mp4", tmp_path / "cdn.mp4")
+    assert sent_headers["app.ppapi.us"]["Authorization"] == "Bearer secret"
+    assert "Authorization" not in sent_headers["cdn.example"]
+
+    d_rfc1918 = SafeDownloader(
+        root=tmp_path,
+        allowed_hosts={"app.ppapi.us"},
+        probe=lambda _: SimpleNamespace(duration_seconds=5, has_audio=True),
+        allow_tun_fake_ip=True,
+        resolver=resolver("10.0.0.1"),
+        connection_factory=Connection,
+    )
+    with pytest.raises(UnsafeDownload):
+        d_rfc1918.download("https://app.ppapi.us/v.mp4", tmp_path / "bad.mp4")
