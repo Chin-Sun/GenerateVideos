@@ -4,6 +4,12 @@
    export should configure the bot without copy-renaming variables.
 2. Chinese prompts must survive encoding. Mojibake pasted into a shell
    (UTF-8 read as GBK) must never be silently sent as if it were a real line.
+Responsible for: the rules learned from a hand-written PPAPI curl call: credential aliases, the
+payload shape and Chinese text surviving the wire.
+Not responsible for: real PPAPI calls; everything runs on a mock transport.
+Key exports: none; pytest collects the test functions.
+Design and failure semantics: mojibake pasted into a shell must never be sent as if it were real
+dialogue, and DRAMA_ values must win over PPMODEL_ aliases.
 """
 import json
 

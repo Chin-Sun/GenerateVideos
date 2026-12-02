@@ -176,5 +176,5 @@
 ### Gaps
 
 - 搜索覆盖的关键词包括 `AI short drama storyboard`、`AI video director`、`NarratoAI`、`MoneyPrinterTurbo`、`AI 短剧`；搜索遇到一次 SSL EOF，后续仓库直接读取成功；之后 GitHub API rate limit 403，停止 API 扩展。未使用失败的搜索服务，也未规避访问控制。
-- 仓库默认分支内容可能改变；本次保存了原始 README 与元数据在 [pipeline_sources.json](</Users/sunqian/Desktop/Projects/Demo/GenerateVideos/research_notes/飞书 中文剧情视频 开源项目调研/pipeline_sources.json>)，阅读摘录在 [pipeline_extracts.md](</Users/sunqian/Desktop/Projects/Demo/GenerateVideos/research_notes/飞书 中文剧情视频 开源项目调研/pipeline_extracts.md>)，实际源码和 ACL／部署文件摘录在 [pipeline_code_checks.md](</Users/sunqian/Desktop/Projects/Demo/GenerateVideos/research_notes/飞书 中文剧情视频 开源项目调研/pipeline_code_checks.md>)。未固定所有源文件 commit permalink，实施前应补齐。
+- 仓库默认分支内容可能改变；本次保存了原始 README 与元数据在 [pipeline_sources.json](</Users/sunqian/Desktop/Projects/Demo/GenerateVideos/docs/research/notes/飞书 中文剧情视频 开源项目调研/pipeline_sources.json>)，阅读摘录在 [pipeline_extracts.md](</Users/sunqian/Desktop/Projects/Demo/GenerateVideos/docs/research/notes/飞书 中文剧情视频 开源项目调研/pipeline_extracts.md>)，实际源码和 ACL／部署文件摘录在 [pipeline_code_checks.md](</Users/sunqian/Desktop/Projects/Demo/GenerateVideos/docs/research/notes/飞书 中文剧情视频 开源项目调研/pipeline_code_checks.md>)。未固定所有源文件 commit permalink，实施前应补齐。
 - 没有逐仓审计所有许可证、依赖许可证与权重授权。仅 LocalMiniDrama MIT、Jellyfish Apache-2.0、CineGen ACL 全文已读；其他按 README／API 证据明确区分，不能扩大授权解释。

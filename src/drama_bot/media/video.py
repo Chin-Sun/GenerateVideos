@@ -1,4 +1,16 @@
-"""FFmpeg timeline composition. No voice replacement, speed changes or silent fallback."""
+"""FFmpeg timeline composition. No voice replacement, speed changes or silent fallback.
+
+Responsible for: probing clips, verifying hashes/audio/duration, and concatenating shots
+into one MP4 at the H3 768P output sizes (see OUTPUT_SIZES_PX).
+Not responsible for: generating or downloading clips, persistence, delivery, or any
+quality approval; a re-render never inherits approval from its source clips.
+Key exports: FFmpegRenderer, probe, file_hash, ProbeInfo, MediaValidationError,
+OUTPUT_SIZES_PX.
+Design and failure semantics: raises MediaValidationError for any missing audio,
+hash mismatch, duration outside tolerance or FFmpeg failure; it never pads, speeds up
+or silently falls back. Inputs are scaled to fit and padded, so a 768P source is not
+downscaled to a lower resolution (the previous 432x768 output discarded detail).
+"""
 
 import hashlib
 import json
@@ -11,13 +23,22 @@ from pathlib import Path
 
 from drama_bot.contracts import AssetResult, QualityEvidence, RenderRequest
 
+# H3 768P: the short side is 768 px. (width_px, height_px) per aspect ratio.
+OUTPUT_SIZES_PX: dict[str, tuple[int, int]] = {
+    "9:16": (768, 1344),
+    "16:9": (1344, 768),
+    "1:1": (768, 768),
+}
+
 
 class MediaValidationError(ValueError):
+    """Raised when media cannot be proven valid; the renderer never degrades silently."""
     pass
 
 
 @dataclass(frozen=True)
 class ProbeInfo:
+    """Facts read from ffprobe: duration (s), audio presence and size (px)."""
     duration_seconds: float
     has_audio: bool
     width: int
@@ -25,11 +46,13 @@ class ProbeInfo:
 
 
 def file_hash(path: Path) -> str:
+    """Return the SHA-256 hex digest of a file."""
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def probe(path: Path, *, timeout: float = 30) -> ProbeInfo:
+    """Read duration and streams with ffprobe; MediaValidationError for unreadable or silent-truncated input."""
     try:
         result = subprocess.run(
             [
@@ -63,11 +86,14 @@ def probe(path: Path, *, timeout: float = 30) -> ProbeInfo:
 
 
 class FFmpegRenderer:
+    """Concatenates shots into one 768P MP4 while keeping the original audio."""
     def __init__(self, *, subtitle_srt: Path | None = None, timeout: float = 600):
+        """Optionally embed an SRT track; timeout is in seconds."""
         self.subtitle_srt = subtitle_srt
         self.timeout = timeout
 
     def render(self, request: RenderRequest) -> AssetResult:
+        """Validate every input, compose, re-probe and publish atomically; MediaValidationError on any doubt."""
         if not request.assets:
             raise MediaValidationError("No input shots")
         synthetic = any(a.provenance == "synthetic" or a.quality.synthetic for a in request.assets)
@@ -88,9 +114,7 @@ class FFmpegRenderer:
         if abs(duration - request.target_seconds) > request.tolerance_seconds:
             raise MediaValidationError("Actual timeline outside requested duration tolerance")
         output.parent.mkdir(parents=True, exist_ok=True)
-        width, height = {"9:16": (432, 768), "16:9": (768, 432), "1:1": (768, 768)}[
-            request.aspect_ratio
-        ]
+        width, height = OUTPUT_SIZES_PX[request.aspect_ratio]
         with tempfile.TemporaryDirectory(dir=output.parent) as directory:
             temp = Path(directory) / "render.mp4"
             cmd = ["ffmpeg", "-nostdin", "-v", "error"]

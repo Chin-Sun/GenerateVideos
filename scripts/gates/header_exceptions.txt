@@ -1,0 +1,4 @@
+# Registered exceptions to the four-element header rule (AGENTS.md section 3).
+# Format: path | owner | expires (YYYY-MM-DD). Only tests/ paths are accepted.
+# Past the date the gate FAILS; a listed file that already complies also FAILS (stale entry).
+# Currently empty: every Python file under src/, tests/ and scripts/ has a full header.

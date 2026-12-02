@@ -1,4 +1,14 @@
-"""All generated media here are SYNTHETIC TEST FIXTURES, not model/dialogue evidence."""
+"""All generated media here are SYNTHETIC TEST FIXTURES, not model/dialogue evidence.
+Responsible for: the FFmpeg renderer with real ffmpeg on synthetic clips: a 60 s render with
+subtitles, the 768P output sizes per aspect ratio, provider metadata handling and rejection of
+missing audio.
+Not responsible for: model or dialogue quality: every clip here is a synthetic test fixture and
+proves nothing about real output.
+Key exports: none; pytest collects the test functions.
+Design and failure semantics: the renderer must refuse silently degraded input, so missing
+audio, a duration outside tolerance and a non-preview synthetic render each have a test that
+expects MediaValidationError; sizes are verified with ffprobe, not by reading the command line.
+"""
 
 import shutil
 import subprocess
@@ -47,6 +57,8 @@ def test_real_ffmpeg_sixty_seconds_and_subtitle_rerender(tmp_path):
     )
     result = FFmpegRenderer().render(req)
     assert result.has_audio and abs(result.duration_seconds - 60) < 0.3
+    info = probe(result.path)
+    assert (info.width, info.height) == (768, 1344)
     assert result.provenance == "synthetic" and not result.quality.approved
     assert file_hash(original.path) == original.sha256
     srt = tmp_path / "subtitles.srt"
@@ -64,6 +76,26 @@ def test_real_ffmpeg_sixty_seconds_and_subtitle_rerender(tmp_path):
         FFmpegRenderer().render(
             req.model_copy(update={"assets": (original,), "output_path": tmp_path / "short.mp4"})
         )
+
+
+@pytest.mark.parametrize(
+    ("ratio", "size"), [("9:16", (768, 1344)), ("16:9", (1344, 768)), ("1:1", (768, 768))]
+)
+def test_output_resolution_matches_h3_768p(tmp_path, ratio, size):
+    original = fixture_asset(tmp_path / "synthetic.mp4")
+    result = FFmpegRenderer().render(
+        RenderRequest(
+            version_id="r",
+            assets=(original,),
+            output_path=tmp_path / "out.mp4",
+            aspect_ratio=ratio,
+            target_seconds=10,
+            preview=True,
+        )
+    )
+    info = probe(result.path)
+    assert (info.width, info.height) == size
+    assert min(size) == 768
 
 
 @pytest.mark.parametrize("preview", [True, False])

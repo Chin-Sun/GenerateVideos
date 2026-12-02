@@ -1,4 +1,17 @@
-"""Portable relational persistence; create_all is the initial schema migration."""
+"""Portable relational persistence for projects, jobs, deliveries and conversations.
+
+Responsible for: SQLAlchemy table definitions only, including the conversation tables
+(ConversationSession, ConversationEvent, PlanDraft, ProjectCast) that make two-phase
+drafts survive restarts.
+Not responsible for: any behaviour, ownership checks or state transitions (service modules).
+Key exports: Base, Project, Version, Shot, Asset, Job, Delivery, EventReceipt, Budget,
+ConversationSession, ConversationEvent, PlanDraft, ProjectCast.
+Design and failure semantics: `create_all` is the initial schema migration, so new tables
+appear on an existing database but columns added to an old table would not; that is why the
+conversation state lives in new tables instead of new columns. Versions and shots are
+written once and never updated; a revision adds rows. A draft row never references a Job:
+only confirmation creates jobs, which keeps unconfirmed drafts free of generation budget.
+"""
 from sqlalchemy import JSON, Column, Float, Integer, String, UniqueConstraint
 from sqlalchemy.orm import declarative_base
 
@@ -101,3 +114,63 @@ class Budget(Base):
     __tablename__ = "budgets"
     authorization_id = Column(String, primary_key=True)
     used = Column(Integer, nullable=False, default=0)
+
+
+class ConversationSession(Base):
+    """One chat's pointer state, keyed by the fixed (tenant, chat, user) triple."""
+
+    __tablename__ = "conversation_sessions"
+    tenant_id = Column(String, primary_key=True)
+    chat_id = Column(String, primary_key=True)
+    user_id = Column(String, primary_key=True)
+    active_project_id = Column(String)
+    pending_draft_id = Column(String)
+    updated_at = Column(Float, nullable=False)
+
+
+class PlanDraft(Base):
+    """A persisted LLM proposal.
+
+    state: pending_confirmation | confirmed | superseded | cancelled | stale.
+    """
+
+    __tablename__ = "plan_drafts"
+    id = Column(String, primary_key=True)
+    tenant_id = Column(String, nullable=False)
+    chat_id = Column(String, nullable=False)
+    user_id = Column(String, nullable=False)
+    kind = Column(String, nullable=False)  # "story" (new project) or "revision" (patch)
+    project_id = Column(String)  # revision drafts only
+    base_version_id = Column(String)  # revision drafts only; the CAS head at proposal time
+    request_text = Column(String, nullable=False)
+    plan_json = Column(JSON, nullable=False)
+    state = Column(String, nullable=False, index=True)
+    result_json = Column(JSON)  # project/version/job ids once confirmed
+    created_at = Column(Float, nullable=False)
+    updated_at = Column(Float, nullable=False)
+
+
+class ProjectCast(Base):
+    """Character anchors of a project, so later revisions inject the same visuals/voices."""
+
+    __tablename__ = "project_casts"
+    project_id = Column(String, primary_key=True)
+    characters_json = Column(JSON, nullable=False)
+
+
+class ConversationEvent(Base):
+    """Processed chat event and its response, so a replayed event never re-asks the LLM."""
+
+    __tablename__ = "conversation_events"
+    tenant_id = Column(String, primary_key=True)
+    event_id = Column(String, primary_key=True)
+    chat_id = Column(String, nullable=False)
+    user_id = Column(String, nullable=False)
+    response_json = Column(JSON, nullable=False)
+
+
+DRAFT_PENDING = "pending_confirmation"
+DRAFT_CONFIRMED = "confirmed"
+DRAFT_SUPERSEDED = "superseded"
+DRAFT_CANCELLED = "cancelled"
+DRAFT_STALE = "stale"

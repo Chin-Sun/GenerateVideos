@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Offline quality gate: ruff -> architecture/lines/root/header guards -> pytest.
+# Never makes paid calls. Prints the failing stage name.
+# Exit codes: 0 all green, nothing skipped; 1 a stage failed; 2 bad arguments or a stage was
+# skipped (PARTIAL, never evidence of success); 3 environment not applicable (no .venv).
+set -u
+cd "$(dirname "$0")/.." || exit 3
+PY=.venv/bin/python
+SKIP_PYTEST=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-pytest) SKIP_PYTEST=1 ;;
+    -h|--help) sed -n '2,6p' "$0"; echo "options: --skip-pytest (result is PARTIAL, exit 2)"; exit 0 ;;
+    *) echo "verify: unknown argument: $arg" >&2; exit 2 ;;
+  esac
+done
+[ -x "$PY" ] && [ -x .venv/bin/ruff ] || { echo "verify: .venv missing; run uv sync --frozen" >&2; exit 3; }
+fail() { echo "verify: FAILED at stage: $1" >&2; exit 1; }
+# An interrupt is not evidence of success: report the stage and fail (POSIX 130 -> 1).
+stage=startup
+trap 'echo "verify: FAILED at stage: $stage (interrupted)" >&2; exit 1' INT TERM HUP
+
+stage=ruff
+echo "== stage: ruff"
+.venv/bin/ruff check src tests scripts || fail ruff
+
+for gate in imports root lines headers; do
+  stage="gate-$gate"
+  echo "== stage: gate $gate"
+  $PY "scripts/gates/check_$gate.py" || fail "gate-$gate"
+done
+
+if [ "$SKIP_PYTEST" -eq 1 ]; then
+  echo "verify: PARTIAL (pytest skipped); not evidence of success" >&2
+  exit 2
+fi
+stage=pytest
+echo "== stage: pytest"
+$PY -m pytest -q || fail pytest
+stage=done
+echo "verify: OK"

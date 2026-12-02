@@ -1,3 +1,10 @@
+"""Responsible for: the H3 provider contract: gating by switch, authorization and budget, the exact
+submit and poll shape, and ambiguity handling.
+Not responsible for: real PPAPI calls; the HTTP client is httpx.MockTransport.
+Key exports: none; pytest collects the test functions.
+Design and failure semantics: a disabled or denied submit must not produce any request, and an
+unclear submit outcome is UnknownSubmission, never a retry.
+"""
 import httpx
 import pytest
 

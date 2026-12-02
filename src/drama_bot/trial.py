@@ -8,11 +8,19 @@
 脚本不做任何"成功"判断：它只负责提交、等待、落盘资产并输出证据清单。
 台词是否逐字正确、嘴形是否对应、人物是否一致，必须人工复核后由操作员
 调用 record_review 写入；本脚本永远不会把质量标成 passed。
+Responsible for: the real three-shot trial runner: preflight checks, an explicit spend
+confirmation and an evidence folder.
+Not responsible for: judging dialogue, lip sync or identity quality; a human reviews the
+evidence and records it separately.
+Key exports: preflight, run, main, TRIAL_SHOTS.
+Design and failure semantics: default is refusal: without --confirm-real-spend nothing is
+submitted and exit 2 is returned. All gates (switch, authorization id, budget, credential,
+allow-lists) must hold. stdout carries JSON only; refusal reasons go to stderr through
+observability. The runner never writes quality=passed.
 """
 import argparse
 import hashlib
 import json
-import sys
 import time
 from pathlib import Path
 
@@ -22,6 +30,7 @@ from drama_bot.config import Settings
 from drama_bot.contracts import DialogueLine, Identity, ShotSpec
 from drama_bot.core.models import Asset, Delivery, Job
 from drama_bot.core.service import CreationRequest
+from drama_bot.observability import log
 from drama_bot.runtime import build_worker, service_for
 
 TRIAL_SHOTS = (
@@ -85,7 +94,7 @@ def run(settings: Settings, evidence: Path, timeout_seconds: int = 1800,
     )
     created = service.create_project(identity, request)
     evidence.mkdir(parents=True, exist_ok=True)
-    log = {"created": created, "identity": identity.model_dump(), "shots": [],
+    evidence_log = {"created": created, "identity": identity.model_dump(), "shots": [],
            "quality": "unverified", "note": "本脚本不判定质量，需人工复核"}
     deadline = time.monotonic() + timeout_seconds
     stalled = 0
@@ -130,16 +139,17 @@ def run(settings: Settings, evidence: Path, timeout_seconds: int = 1800,
                     if path.exists():
                         entry["asset"]["exported_name"] = path.name
                         (evidence / path.name).write_bytes(path.read_bytes())
-            log["shots"].append(entry)
-        log["deliveries"] = [{"id": d.id, "purpose": d.purpose, "state": d.state,
+            evidence_log["shots"].append(entry)
+        evidence_log["deliveries"] = [{"id": d.id, "purpose": d.purpose, "state": d.state,
                               "target": d.target_key}
                              for d in db.scalars(select(Delivery).where(
                                  Delivery.version_id == created["version_id"]))]
-    log["states"] = states
-    log["manifest_sha256"] = hashlib.sha256(
-        json.dumps(log["shots"], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-    (evidence / "trial-log.json").write_text(json.dumps(log, ensure_ascii=False, indent=1))
-    return log
+    evidence_log["states"] = states
+    evidence_log["manifest_sha256"] = hashlib.sha256(
+        json.dumps(evidence_log["shots"], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    (evidence / "trial-log.json").write_text(
+        json.dumps(evidence_log, ensure_ascii=False, indent=1))
+    return evidence_log
 
 
 def main(argv=None) -> int:
@@ -156,13 +166,14 @@ def main(argv=None) -> int:
     print(json.dumps(checks, ensure_ascii=False, indent=1))
     if args.preflight or not args.confirm_real_spend:
         if not args.preflight:
-            print("未提交：需显式 --confirm-real-spend", file=sys.stderr)
+            log("warn", "trial", "submit.refused", reason="未提交：需显式 --confirm-real-spend")
         return 0 if checks["ready"] or args.preflight else 2
     if not checks["ready"]:
-        print("配置不完整，拒绝提交付费请求", file=sys.stderr)
+        log("error", "trial", "submit.refused", reason="配置不完整，拒绝提交付费请求",
+            blockers=",".join(checks["blockers"]))
         return 2
-    log = run(settings, Path(args.evidence), args.timeout)
-    print(json.dumps({"states": log["states"], "evidence": str(Path(args.evidence).resolve())},
+    evidence_log = run(settings, Path(args.evidence), args.timeout)
+    print(json.dumps({"states": evidence_log["states"], "evidence": str(Path(args.evidence).resolve())},
                      ensure_ascii=False, indent=1))
     return 0
 

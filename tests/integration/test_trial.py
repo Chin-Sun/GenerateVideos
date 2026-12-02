@@ -1,4 +1,11 @@
-"""Trial safety: preflight must fail closed and never submit without explicit confirmation."""
+"""Trial safety: preflight must fail closed and never submit without explicit confirmation.
+Responsible for: trial safety: preflight fails closed and nothing is submitted without the
+explicit confirmation flag.
+Not responsible for: the run itself (test_trial_run.py).
+Key exports: none; pytest collects the test functions.
+Design and failure semantics: each missing gate is asserted as a named blocker, and the refusal
+text goes to stderr while no evidence folder is created.
+"""
 import json
 
 from drama_bot.config import Settings

@@ -1,4 +1,11 @@
-"""Settings must actually read the local .env used by the trial procedure."""
+"""Settings must actually read the local .env used by the trial procedure.
+Responsible for: proving Settings reads the local .env used by the trial procedure and that
+environment variables win.
+Not responsible for: credential handling beyond loading.
+Key exports: none; pytest collects the test functions.
+Design and failure semantics: this module opts back into .env loading on purpose (the global
+fixture disables it), and reading a file must never switch paid calls on.
+"""
 import pytest
 
 from drama_bot.config import Settings

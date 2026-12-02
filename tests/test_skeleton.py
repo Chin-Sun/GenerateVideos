@@ -1,3 +1,9 @@
+"""Responsible for: the safe defaults of the assembled app and the quality-evidence rules.
+Not responsible for: feature behaviour, covered by the other test modules.
+Key exports: none; pytest collects the test functions.
+Design and failure semantics: health never claims approval, a pass requires reviewer evidence,
+and shot durations are bounded and immutable.
+"""
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError

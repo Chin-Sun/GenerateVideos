@@ -3,6 +3,12 @@
 This proves the runner's orchestration (create -> generate -> download -> render ->
 draft delivery -> evidence export) works, without any network or paid request.
 It does NOT prove Chinese dialogue or lip sync quality.
+Responsible for: running the three-shot trial runner end to end with a fake provider and real
+FFmpeg.
+Not responsible for: Chinese dialogue or lip-sync quality, and any paid request.
+Key exports: none; pytest collects the test functions.
+Design and failure semantics: the evidence log must never mark quality as passed, and the fake
+transport raises if a final (not preview) send is attempted.
 """
 import json
 import subprocess

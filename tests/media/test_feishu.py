@@ -1,3 +1,10 @@
+"""Responsible for: the Feishu adapter: event allow-list, personal-chat only, fixed delivery
+targets, preview labelling and secret redaction.
+Not responsible for: a real Feishu connection; the SDK client is a mock.
+Key exports: none; pytest collects the test functions.
+Design and failure semantics: an uncertain send raises UnknownDelivery instead of retrying, and
+synthetic fixtures must never be uploaded.
+"""
 import json
 import logging
 from types import SimpleNamespace as NS

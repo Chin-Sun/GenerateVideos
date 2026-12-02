@@ -71,7 +71,7 @@ queued → submitting → generating → downloading → assets_ready
 
 ## 约定接口
 
-本节产出是 core 与 media 可独立实现的集成边界。准确字段见共享 [契约文件](<../src/drama_bot/contracts.py>)。
+本节产出是 core 与 media 可独立实现的集成边界。准确字段见共享 [契约文件](<../../src/drama_bot/contracts.py>)。
 
 | 接口 | 输入 | 返回与异常 |
 |---|---|---|
@@ -125,4 +125,24 @@ PPAPI 使用 `MiniMax-H3` 与 `POST /v2/video_generation`，结果读取 `task.s
 
 后三类测试目录由各责任人创建，不表示骨架阶段已具备全部测试。`QualityEvidence` 默认全部 `unverified`；任一 `passed` 必须有非合成来源、评审者和证据 URI。结构校验不能证明评审真实有效，业务层必须防止未授权外部输入自报通过。未验证视频只能作为显式草稿预览，不能按“已完成中文对白短剧”投递。合成夹具永久标注 `synthetic`，不进入真实质量验收。
 
-参考依据为 [研究报告](<../reports/飞书 中文剧情视频 开源项目调研.md>) 与 [基础设施笔记](<../research_notes/飞书 中文剧情视频 开源项目调研/infrastructure.md>)。本项目仅借设计，不复制候选项目代码；未来复用先核指定 commit 的许可证、依赖及权重。FFmpeg 当前构建启用了 GPL，分发前另审构建许可。用户已有暂存文件、报告和研究资料保持原样，不替用户提交。
+参考依据为 [研究报告](<../research/reports/飞书 中文剧情视频 开源项目调研.md>) 与 [基础设施笔记](<../research/notes/飞书 中文剧情视频 开源项目调研/infrastructure.md>)。本项目仅借设计，不复制候选项目代码；未来复用先核指定 commit 的许可证、依赖及权重。FFmpeg 当前构建启用了 GPL，分发前另审构建许可。用户已有暂存文件、报告和研究资料保持原样，不替用户提交。
+
+## 本轮模块文件独占边界（LLM 编剧与对话式改片）
+
+本节产出是并行开发阶段的文件独占表，新增 `planner` 层。依赖方向与决策见 [ADR 0001](<../adr/0001-layered-architecture.md>) 和 [ADR 0002](<../adr/0002-llm-two-phase-screenwriter.md>)。
+
+| 所有者 | 独占路径 | 职责 |
+|---|---|---|
+| planner-dev | `src/drama_bot/planner/**`、`tests/planner/**` | 实现 `PlannerProtocol`：`deepseek-v3` 调用与响应解析、提示词、角色视觉与声线锚点确定性注入、中文台词字数与时长护栏、多镜头 Patch 提案。只返回契约对象，不导入 media，不持有 `VideoProvider` |
+| core-dev | `src/drama_bot/core/**`、`tests/core/**` | 会话草案持久化、草案确认后才预留视频预算、多镜头原子 Patch 生成新版本、未改镜头复用原资产 |
+| architect | `src/drama_bot/contracts.py`、`config.py`、`observability.py`、`app.py`、`runtime.py`、`demo.py`、`trial.py`、`discover_host.py`、`src/drama_bot/media/video.py` 的合成分辨率、`tests/*.py`、`tests/integration/**`、`scripts/**`、`AGENTS.md`、`docs/**` | 契约、配置、根装配与集成、门禁脚本、文档 |
+
+规则：
+
+- 并行阶段任何成员不得修改另一方独占路径下的文件。需要变更共享契约时，向 architect 发消息，由 architect 修改 `contracts.py`。
+- `core`、`planner`、`media` 同层，不得互相导入，只经 `contracts.py` 的 `Protocol` 与模型交互，由 architect 在根装配中注入。
+- 本轮已冻结的契约：`CharacterCard`、`StoryPlan`、`ShotPatchOp`、`RevisionPlan`、`ChatTurnOutcome`、`PlannerProtocol`。字段由 `tests/test_contracts.py` 锁定，改字段须同步改测试。
+- LLM 配置：`llm_enabled`（默认 `False`）、`llm_base_url`、`llm_api_key`（缺省复用规范化后的 PPAPI 值）、`llm_model`（默认 `deepseek-v3`）。开发测试期间禁止真实付费调用，`tests/conftest.py` 清除 `DRAMA_*` 与 `PPMODEL_*` 环境变量并隔离 `.env`。
+- FFmpeg 合成输出对齐 H3 768P：`9:16` 为 768x1344，`16:9` 为 1344x768，`1:1` 为 768x768。
+- 门禁入口为 `scripts/verify`。
+

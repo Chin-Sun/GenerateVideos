@@ -10,5 +10,4 @@ data
 __pycache__
 .pytest_cache
 .ruff_cache
-research_notes
-reports
+docs/research

@@ -6,10 +6,18 @@ operator can add a reviewed host instead of opening the allowlist wide.
 
 It never submits a new task, never downloads bytes, and never prints the signed URL
 (which carries credentials in its query string).
+Responsible for: querying the status of already-submitted tasks to learn which download host the
+vendor returns.
+Not responsible for: submitting tasks, downloading bytes, or editing the allow-list; the
+operator reviews and adds hosts.
+Key exports: hosts_for, main.
+Design and failure semantics: the CDN host cannot be guessed, so only the hostname is reported
+and the signed URL (which carries credentials) is never printed. stdout carries one JSON list;
+hints and errors go to stderr through observability. Exit 2 means missing configuration, 1 means
+no task was found.
 """
 import argparse
 import json
-import sys
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
@@ -17,6 +25,7 @@ from sqlalchemy import select
 from drama_bot.config import Settings
 from drama_bot.core.models import Job
 from drama_bot.media.provider import ProviderError, RetryableProviderError
+from drama_bot.observability import log
 from drama_bot.runtime import bridge_credentials, build_worker, service_for
 
 
@@ -56,7 +65,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     settings = Settings()
     if not settings.ppapi_base_url:
-        print("缺少 DRAMA_PPAPI_BASE_URL", file=sys.stderr)
+        log("error", "discover_host", "config.missing", name="DRAMA_PPAPI_BASE_URL")
         return 2
     service = service_for(settings)
     bridge_credentials(settings)
@@ -65,10 +74,9 @@ def main(argv=None) -> int:
     print(json.dumps(results, ensure_ascii=False, indent=1))
     hosts = sorted({r["host"] for r in results if r["host"]})
     if hosts:
-        print("\n建议加入 DRAMA_DOWNLOAD_ALLOWED_HOSTS 的主机（确认属于供应商 CDN 后）：",
-              file=sys.stderr)
         for host in hosts:
-            print(f"  {host}", file=sys.stderr)
+            log("info", "discover_host", "host.suggested", host=host,
+                hint="确认属于供应商 CDN 后加入 DRAMA_DOWNLOAD_ALLOWED_HOSTS")
     return 0 if results else 1
 
 

@@ -1,4 +1,4 @@
-.DS_Store
+**/.DS_Store
 .env
 .env.*
 !.env.example
@@ -16,6 +16,7 @@ __pycache__/
 *.py[cod]
 
 build/
+artifacts/
 dist/
 *.egg-info/
 

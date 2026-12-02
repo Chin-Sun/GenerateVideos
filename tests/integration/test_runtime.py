@@ -1,3 +1,11 @@
+"""Responsible for: the API assembly (auth, reference block) and the full offline demo path with
+real FFmpeg and fake delivery.
+Not responsible for: real provider or Feishu calls; the demo is synthetic and unverified.
+Key exports: none; pytest collects the test functions.
+Design and failure semantics: the demo asserts exactly two 60 s renders and five reused shots,
+so a repeated render or an orphan file fails it; the heartbeat regression lives in
+tests/core/test_core_heartbeat.py.
+"""
 from fastapi.testclient import TestClient
 
 from drama_bot.app import create_app

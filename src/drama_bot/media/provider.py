@@ -2,6 +2,16 @@
 
 Reference descriptors: role, url; video/audio also duration_seconds, size_bytes.
 No inferred idempotency support and no internal submission retries.
+Responsible for: the PPAPI MiniMax-H3 adapter: building the v2 payload, submitting, polling and
+delegating the download.
+Not responsible for: persisting task ids, scheduling polls, retrying a submission, or deciding
+the budget (core reserves it before submit).
+Key exports: H3Provider, ProviderError, RetryableProviderError, generation_payload.
+Design and failure semantics: documentation checked 2026-11-18. Submit raises PaidCallsDisabled
+unless the switch, an authorization id and a budget reservation all hold. An unclear submit
+outcome raises UnknownSubmission and is never retried, because the vendor may have accepted and
+billed it. Poll errors are retryable reads. Error text never includes response bodies. Reference
+descriptors are role and url, plus duration and size for video and audio.
 """
 
 import os
@@ -31,6 +41,7 @@ class RetryableProviderError(ProviderError):
 
 
 def generation_payload(request: GenerationRequest) -> dict:
+    """Translate a GenerationRequest into the H3 v2 JSON body; ValueError on unsupported input."""
     shot = request.shot
     if not 4 <= shot.duration_seconds <= 15:
         raise ValueError("H3 duration must be 4–15 seconds")
@@ -101,6 +112,7 @@ def generation_payload(request: GenerationRequest) -> dict:
 
 
 class H3Provider:
+    """Synchronous PPAPI H3 client; never retries a submission."""
     def __init__(
         self,
         *,
@@ -111,6 +123,7 @@ class H3Provider:
         reserve_budget: Callable[[str], bool] | None = None,
         client: httpx.Client | None = None,
     ):
+        """Configure the endpoint, downloader, paid switch, authorization id and budget callback."""
         self.base_url = base_url.rstrip("/")
         self.downloader = downloader
         self.paid_enabled = paid_enabled
@@ -119,6 +132,7 @@ class H3Provider:
         self.client = client or httpx.Client(timeout=30, follow_redirects=False, trust_env=False)
 
     def _headers(self):
+        """Build the Bearer header from the environment; ProviderError without HTTPS or a key."""
         key = os.environ.get("PP_API_KEY", "")
         parts = urlsplit(self.base_url)
         if (
@@ -132,6 +146,7 @@ class H3Provider:
         return {"Authorization": f"Bearer {key}"}
 
     def submit(self, request: GenerationRequest) -> Submission:
+        """Reserve budget, then POST the task; PaidCallsDisabled or UnknownSubmission on failure."""
         if not self.paid_enabled or not self.authorization_id or self.reserve_budget is None:
             raise PaidCallsDisabled("Paid generation disabled")
         payload = generation_payload(request)
@@ -157,6 +172,7 @@ class H3Provider:
             raise UnknownSubmission("Submission response lacks usable task ID") from None
 
     def poll(self, provider_task_id: str) -> PollResult:
+        """Query one task; RetryableProviderError for transient read failures."""
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", provider_task_id):
             raise ValueError("Invalid provider task ID")
         try:
@@ -187,4 +203,5 @@ class H3Provider:
         raise ProviderError("Malformed or unknown provider task result")
 
     def download(self, url: str, destination: Path):
+        """Delegate to the injected downloader."""
         return self.downloader.download(url, destination)

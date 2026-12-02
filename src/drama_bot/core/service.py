@@ -1,65 +1,41 @@
-"""Transactional application service. Identities must come from verified ingress."""
+"""Transactional application service: projects, versions, jobs, leases and assets.
+
+Responsible for: allow-list authorization, project creation with event idempotency, the
+lease-fenced job queue, asset registration and export manifests.
+Not responsible for: calling providers or renderers (worker.py), atomic revisions
+(revisions.py), conversations and drafts (conversation.py), or understanding free text.
+Key exports: CoreService, plus Forbidden, Conflict, LeaseLost, CreationRequest and
+PatchRequest re-exported so `drama_bot.core.service` imports keep working.
+Design and failure semantics: identities must come from verified ingress; a method called
+with a non-allow-listed identity raises Forbidden before touching data. Every write is one
+transaction. A crash between an external submit and its id persistence marks the job
+unknown_submission and is never auto-resubmitted, because a repeat could bill twice.
+"""
 import hashlib
 import time
 from pathlib import Path
-from typing import Literal
-from uuid import uuid4
 
-from pydantic import Field, model_validator
 from sqlalchemy import create_engine, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from drama_bot.contracts import AssetResult, FrozenModel, Identity, QualityEvidence, ShotSpec
+from drama_bot.contracts import AssetResult, Identity, QualityEvidence
+from drama_bot.observability import log
 
+from .conversation import ConversationMixin
+from .errors import Conflict, Forbidden, LeaseLost, uid
 from .models import Asset, Base, EventReceipt, Job, Project, Shot, Version
+from .outputs import OutputsMixin
+from .requests import CreationRequest, PatchRequest
+from .revisions import apply_patch
+
+__all__ = ["Conflict", "CoreService", "CreationRequest", "Forbidden", "LeaseLost",
+           "PatchRequest", "uid"]
 
 
-def uid():
-    return uuid4().hex
-
-
-class Forbidden(PermissionError):
-    pass
-
-
-class Conflict(RuntimeError):
-    pass
-
-
-class LeaseLost(RuntimeError):
-    pass
-
-
-class CreationRequest(FrozenModel):
-    name: str = Field(min_length=1)
-    request_text: str = ""
-    shots: tuple[ShotSpec, ...] = Field(min_length=1, max_length=30)
-    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
-    target_seconds: float = Field(default=60, gt=0)
-    tolerance_seconds: float = Field(default=5, ge=0)
-    preview: bool = True
-
-    @model_validator(mode="after")
-    def validate_shots(self):
-        if len({s.shot_id for s in self.shots}) != len(self.shots):
-            raise ValueError("duplicate shot_id")
-        if not any(s.dialogue for s in self.shots):
-            raise ValueError("中文对白剧情必须包含角色台词；请提交结构化分镜")
-        if any(s.selected_asset_id for s in self.shots):
-            raise ValueError("asset selection is managed internally")
-        return self
-
-
-class PatchRequest(FrozenModel):
-    expected_head_version_id: str
-    shot_id: str
-    patch: dict
-
-
-class CoreService:
+class CoreService(ConversationMixin, OutputsMixin):
     def __init__(self, database_url, allowed_user_ids=(), allowed_tenant_ids=(),
-                 asset_root=Path("var/assets"), clock=time.time):
+                 asset_root=Path("var/assets"), clock=time.time, planner=None):
         if database_url.startswith("sqlite:///") and database_url != "sqlite:///:memory:":
             Path(database_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
         self.engine = create_engine(database_url)
@@ -69,12 +45,16 @@ class CoreService:
         self.asset_root = Path(asset_root).resolve()
         self.asset_root.mkdir(parents=True, exist_ok=True)
         self.clock = clock
+        # Optional PlannerProtocol; None keeps chat fail-closed (no LLM, no proposals).
+        self.planner = planner
 
     def authorize(self, identity):
+        """Raise Forbidden unless both user and tenant are allow-listed (empty list denies all)."""
         if identity.user_id not in self.users or identity.tenant_id not in self.tenants:
             raise Forbidden("身份不在白名单")
 
     def _project(self, db, identity, project_id):
+        """Return the project if the identity owns it; Forbidden otherwise (no existence leak)."""
         self.authorize(identity)
         project = db.get(Project, project_id)
         if not project or (project.tenant_id, project.owner_user_id) != (identity.tenant_id, identity.user_id):
@@ -82,6 +62,7 @@ class CoreService:
         return project
 
     def _jobs(self, db, project_id, version_id, identity, shots, reused=None):
+        """Queue one generate job per shot (already succeeded when reused) plus a render job."""
         reused = reused or {}
         ids = []
         for shot in shots:
@@ -107,6 +88,7 @@ class CoreService:
                     "job_ids": list(db.scalars(select(Job.id).where(Job.version_id == job.version_id)))}
 
     def create_project(self, identity: Identity, request: CreationRequest, event_id=None):
+        """Create project + v1 + jobs; a repeated event_id returns the first result unchanged."""
         self.authorize(identity)
         try:
             with self.sessions.begin() as db:
@@ -124,6 +106,8 @@ class CoreService:
                 ids = self._jobs(db, pid, vid, identity, request.shots)
                 if event_id:
                     db.add(EventReceipt(tenant_id=identity.tenant_id, event_id=event_id, job_id=ids[-1]))
+                log("info", "core", "project_created", project_id=pid, version_id=vid,
+                    jobs=len(ids))
                 return {"project_id": pid, "version_id": vid, "job_ids": ids}
         except IntegrityError:
             if event_id:
@@ -133,46 +117,17 @@ class CoreService:
             raise Conflict("并发创建冲突") from None
 
     def _check_references(self, db, pid, shot):
+        """Forbidden if a referenced asset is missing or belongs to another project."""
         for aid in shot.reference_asset_ids:
             asset = db.get(Asset, aid)
             if not asset or asset.project_id != pid:
                 raise Forbidden("引用素材不可访问")
 
     def patch_version(self, identity, project_id, request: PatchRequest):
-        if not request.patch or set(request.patch) - {"prompt", "dialogue", "duration_seconds", "reference_asset_ids"}:
-            raise ValueError("只允许结构化镜头 patch；自然语言理解未配置，请确认字段")
+        """Apply a multi-shot patch atomically; Conflict (409) if the head moved."""
         try:
             with self.sessions.begin() as db:
-                project = self._project(db, identity, project_id)
-                old = request.expected_head_version_id
-                if project.head_version_id != old:
-                    raise Conflict("版本已更新，请重新读取")
-                version = db.get(Version, old)
-                shots = list(db.scalars(select(Shot).where(Shot.version_id == old).order_by(Shot.position)))
-                if request.shot_id not in {s.shot_id for s in shots}:
-                    raise ValueError("镜头不存在")
-                vid = uid()
-                changed = db.execute(update(Project).where(Project.id == project_id, Project.head_version_id == old)
-                                     .values(head_version_id=vid)).rowcount
-                if changed != 1:
-                    raise Conflict("并发修订冲突")
-                db.add(Version(id=vid, project_id=project_id, parent_id=old, number=version.number + 1,
-                               request_text=version.request_text, patch_json=request.model_dump(mode="json"),
-                               settings_json=version.settings_json, created_at=self.clock()))
-                specs, reused = [], {}
-                for shot in shots:
-                    spec = ShotSpec.model_validate({**shot.spec_json, **(request.patch if shot.shot_id == request.shot_id else {})})
-                    self._check_references(db, project_id, spec)
-                    specs.append(spec)
-                    db.add(Shot(version_id=vid, shot_id=spec.shot_id, position=shot.position, spec_json=spec.model_dump(mode="json")))
-                    if shot.shot_id != request.shot_id:
-                        previous = db.scalar(select(Job).where(Job.version_id == old, Job.shot_id == shot.shot_id, Job.state == "succeeded"))
-                        if previous:
-                            reused[shot.shot_id] = previous.result_json
-                if not any(s.dialogue for s in specs):
-                    raise ValueError("必须保留中文对白")
-                ids = self._jobs(db, project_id, vid, identity, specs, reused)
-                return {"project_id": project_id, "version_id": vid, "job_ids": ids}
+                return apply_patch(self, db, identity, project_id, request)
         except IntegrityError:
             raise Conflict("并发修订冲突") from None
 
@@ -196,6 +151,7 @@ class CoreService:
                     "result": {k: v for k, v in j.result_json.items() if k != "download_url"}}
 
     def claim(self, owner, lease_seconds=120):
+        """Lease the next runnable job (lease_seconds unit: s) or return None; never raises."""
         now = self.clock()
         with self.sessions.begin() as db:
             # A crash between external submit and ID persistence must never cause resubmission.

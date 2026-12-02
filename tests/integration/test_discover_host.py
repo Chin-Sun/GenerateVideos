@@ -1,4 +1,11 @@
-"""Host discovery must never widen the allowlist itself or leak signed URLs."""
+"""Host discovery must never widen the allowlist itself or leak signed URLs.
+Responsible for: the host discovery helper: it reports only a hostname and flags non-HTTPS
+results.
+Not responsible for: downloading or submitting anything.
+Key exports: none; pytest collects the test functions.
+Design and failure semantics: a signed URL carries credentials in its query string, so the tests
+assert it never appears in the output and that the allow-list is never widened by the helper.
+"""
 from drama_bot.contracts import PollResult
 from drama_bot.core.models import Job
 from drama_bot.discover_host import hosts_for

@@ -1,4 +1,16 @@
-"""Bounded HTTPS download with DNS pinning, no redirects/proxies or credential forwarding."""
+"""Bounded HTTPS download with DNS pinning, no redirects/proxies or credential forwarding.
+Responsible for: downloading one provider result over HTTPS into the asset root with DNS
+pinning, a host allow-list, a byte cap and a deadline.
+Not responsible for: deciding which hosts to trust (config does), registering the asset (core
+does) or judging media quality.
+Key exports: SafeDownloader, UnsafeDownload.
+Design and failure semantics: a signed vendor URL is untrusted input, so the downloader refuses
+redirects, proxies, non-public addresses and writes outside the root. Every refusal raises
+UnsafeDownload with a fixed message, never the URL, because the query string carries
+credentials. The Bearer header is sent only to the one configured gateway host. The 600 s
+default deadline covers large 768P files; the TUN fake-IP range 198.18.0.0/15 is accepted only
+when explicitly enabled.
+"""
 
 import hashlib
 import http.client
@@ -17,10 +29,12 @@ _TUN_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 
 
 class UnsafeDownload(ValueError):
+    """Raised for every refused or failed download; the message never carries the URL."""
     pass
 
 
 def _permitted_ip(raw_ip: str, *, allow_tun_fake_ip: bool) -> bool:
+    """Accept only public addresses, plus the TUN fake-IP range when explicitly allowed."""
     ip = ipaddress.ip_address(raw_ip)
     if ip.is_global:
         return True
@@ -28,11 +42,14 @@ def _permitted_ip(raw_ip: str, *, allow_tun_fake_ip: bool) -> bool:
 
 
 class _PinnedHTTPS(http.client.HTTPSConnection):
+    """HTTPS connection that dials a pre-resolved IP while verifying the original hostname."""
     def __init__(self, hostname, address, timeout):
+        """Remember the validated address; TLS still verifies `hostname`."""
         super().__init__(hostname, port=443, timeout=timeout, context=ssl.create_default_context())
         self.address = address
 
     def connect(self):
+        """Connect to the pinned address so a second DNS answer cannot redirect the request."""
         raw = socket.create_connection((self.address, 443), self.timeout)
         try:
             self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
@@ -42,6 +59,7 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
 
 
 class SafeDownloader:
+    """Downloads one URL to a path under `root`; raises UnsafeDownload on any policy breach."""
     def __init__(
         self,
         *,
@@ -56,6 +74,7 @@ class SafeDownloader:
         resolver=socket.getaddrinfo,
         connection_factory=_PinnedHTTPS,
     ):
+        """Configure limits: max_bytes (bytes), timeout (s) and the optional gateway auth header."""
         self.root = root.resolve()
         self.allowed_hosts = {host.lower() for host in allowed_hosts}
         self.probe = probe
@@ -68,6 +87,7 @@ class SafeDownloader:
         self.connection_factory = connection_factory
 
     def download(self, url: str, destination: Path) -> AssetResult:
+        """Fetch `url` into `destination`, verify it with `probe`, and return the AssetResult."""
         parts = urlsplit(url)
         host = (parts.hostname or "").lower()
         if (

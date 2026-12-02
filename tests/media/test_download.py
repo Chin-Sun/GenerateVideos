@@ -1,3 +1,11 @@
+"""Responsible for: the safe downloader: SSRF paths, redirects, pinned DNS, byte limits and when
+the gateway Authorization header may be forwarded.
+Not responsible for: real network access; connections are fakes.
+Key exports: none; pytest collects the test functions.
+Design and failure semantics: private, loopback and link-local addresses must be refused, and
+the TUN fake-IP range only when explicitly allowed; the Bearer header must go to the gateway
+host alone.
+"""
 from types import SimpleNamespace
 
 import pytest

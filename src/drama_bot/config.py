@@ -1,4 +1,16 @@
-"""Fail-closed configuration. Enabling calls is not budget authorization."""
+"""Fail-closed configuration. Enabling calls is not budget authorization.
+
+Responsible for: typed settings from DRAMA_* env vars / .env, PPAPI alias handling,
+URL and key normalization, and the LLM screenwriter settings.
+Not responsible for: building clients, validating credentials against the network,
+or deciding budgets (core owns the atomic paid-submission reservation).
+Key exports: `Settings`.
+Design and failure semantics: every external capability defaults to off. `llm_enabled`
+is False so a test or an unauthorized deployment can never silently start a chat
+call. `llm_base_url` / `llm_api_key` fall back to the normalized PPAPI values only
+when unset; explicit values always win. Enabling the LLM is not budget authorization
+for video generation. Nothing here raises on missing credentials; callers must check.
+"""
 import os
 from pathlib import Path
 from typing import Literal
@@ -32,6 +44,11 @@ class Settings(BaseSettings):
     download_allowed_hosts: tuple[str, ...] = ()
     download_allow_tun_fake_ip: bool = False
     allow_unverified_preview: bool = False
+    # LLM screenwriter. Disabled by default; empty url/key reuse the PPAPI gateway values.
+    llm_enabled: bool = False
+    llm_base_url: str = ""
+    llm_api_key: SecretStr | None = None
+    llm_model: str = "deepseek-v3"
 
     @model_validator(mode="after")
     def accept_platform_aliases(self):
@@ -64,4 +81,15 @@ class Settings(BaseSettings):
             cleaned = self.ppapi_api_key.get_secret_value().strip()
             if cleaned != self.ppapi_api_key.get_secret_value():
                 object.__setattr__(self, "ppapi_api_key", SecretStr(cleaned))
+        self._resolve_llm_defaults()
         return self
+
+    def _resolve_llm_defaults(self) -> None:
+        """Explicit llm_* values win; otherwise reuse the already-normalized PPAPI values."""
+        explicit_url = self.llm_base_url.strip().rstrip("/")
+        object.__setattr__(self, "llm_base_url", explicit_url or self.ppapi_base_url)
+        if self.llm_api_key and self.llm_api_key.get_secret_value().strip():
+            cleaned = self.llm_api_key.get_secret_value().strip()
+            object.__setattr__(self, "llm_api_key", SecretStr(cleaned))
+        else:
+            object.__setattr__(self, "llm_api_key", self.ppapi_api_key)

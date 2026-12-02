@@ -20,7 +20,7 @@ UV_CACHE_DIR="$PWD/.uv-cache" uv sync --frozen
 
 ## 配置运行进程
 
-本节产出为本地 CPU 控制面。配置模板见 [.env.example](<../.env.example>)，装配见 [runtime](<../src/drama_bot/runtime.py>)。
+本节产出为本地 CPU 控制面。配置模板见 [.env.example](<../../.env.example>)，装配见 [runtime](<../../src/drama_bot/runtime.py>)。
 
 配置统一使用 `DRAMA_` 前缀。Compose 从 `.env` 注入；直接运行 Python 时必须显式导出环境变量，程序不会自动读取 `.env`。适配器旧环境变量由装配桥接，不需要重复设置。
 
@@ -46,7 +46,7 @@ UV_CACHE_DIR="$PWD/.uv-cache" uv sync --frozen
 
 预期 `/healthz` 返回进程健康且质量未验证，`/readyz` 完成数据库 `SELECT 1`。以上是未来操作命令，不要求启动与当前 GUI 争用的服务器。worker 每次完成处理写心跳；容器允许最长 900 秒，涵盖最多 600 秒渲染。任务自身租约单独续期，健康检查不代替任务 fencing。
 
-[Compose 文件](<../compose.yaml>) 包含 CPU app、worker、PostgreSQL、顺序初始化和可选飞书 ingress；未加入 GPU、S3 或 Redis。app 仅暴露到主机 loopback，数据库不发布端口。容器以非 root 用户运行，共享 `/data` 持久卷。`POSTGRES_PASSWORD` 使用 URL 安全随机字符，否则应另编码数据库连接 URL。
+[Compose 文件](<../../compose.yaml>) 包含 CPU app、worker、PostgreSQL、顺序初始化和可选飞书 ingress；未加入 GPU、S3 或 Redis。app 仅暴露到主机 loopback，数据库不发布端口。容器以非 root 用户运行，共享 `/data` 持久卷。`POSTGRES_PASSWORD` 使用 URL 安全随机字符，否则应另编码数据库连接 URL。
 
 ```bash
 cp .env.example .env

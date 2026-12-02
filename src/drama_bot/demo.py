@@ -1,4 +1,14 @@
-"""Offline fixtures only: real FFmpeg, durable core, fake provider and fake delivery."""
+"""Offline fixtures only: real FFmpeg, durable core, fake provider and fake delivery.
+Responsible for: an offline end-to-end demonstration with real FFmpeg, a durable core, a fixture
+provider and a recording transport.
+Not responsible for: any network call, paid submission or real delivery, and any claim about
+Chinese dialogue or lip sync quality.
+Key exports: run_demo, main, FixtureProvider, RecordingTransport.
+Design and failure semantics: everything the demo produces is labelled synthetic and unverified.
+The fixture provider asserts if submit is ever called, so the demo cannot spend. stdout carries
+one JSON report and nothing else. The output folder must not exist, so a rerun never overwrites
+evidence.
+"""
 import argparse
 import json
 import shutil
